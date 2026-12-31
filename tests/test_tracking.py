@@ -160,3 +160,37 @@ def test_tagged_shovel_pass_is_a_pass():
     after = analyze_play(p)['after_snap']
     assert (after['type'], after['throw_time_s'], after['throw_source']) == ('pass', 1.7, 'event tag')
     assert after['rushers'] == p.truth['rushers']
+
+
+def _held_ball(blitz=False):
+    p = simulate_play(blitz=blitz)
+    start = p.truth['snap'] + 4
+    p.ball[start:] = p.xy[start:, p.ids.index('QB')]
+    return p
+
+
+@pytest.mark.parametrize('blitz', [True, False])
+def test_untagged_dropback_reports_pressure(blitz):
+    p = _held_ball(blitz)
+    after = analyze_play(p)['after_snap']
+    assert after['type'] == 'sack or scramble'
+    assert (after['rushers'], after['blitz']) == (p.truth['rushers'], blitz)
+    assert after['time_to_pressure_s'] is not None
+
+
+def test_tagged_sack():
+    p = _held_ball()
+    p.snap, p.sack = p.truth['snap'], p.truth['snap'] + 30
+    assert analyze_play(p)['after_snap']['type'] == 'sack'
+    text = 'playId,nflId,frameId,club,x,y,event\n7,42,1,KC,30,20,ball_snap\n7,42,2,KC,30,20,qb_sack\n'
+    assert read_csv(io.StringIO(text))[0].sack == 1
+
+
+def test_handoff_is_still_a_run():
+    p = simulate_play()
+    start = p.truth['snap'] + 10
+    seconds = np.arange(len(p.xy) - start)[:, None] / p.hz
+    run = p.xy[start, p.ids.index('QB')] + seconds * [5.0, 0]     # back takes it at the QB
+    p.xy[start:, p.ids.index('RB1')] = p.ball[start:] = run
+    after = analyze_play(p)['after_snap']
+    assert after['type'] == 'run or no throw' and 'rushers' not in after

@@ -15,6 +15,7 @@ BOX_MARGIN = 3.0             # box = tackles plus this on each side
 DEEP_SAFETY = 9.5
 PRESSURE_RADIUS = 2.0
 CLEAR_MARGIN = 2.5           # lineman choices scoring closer than this are ambiguous
+DROPBACK_HOLD = 2.5          # seconds; a QB with the ball this long is not handing off
 LINEMEN = ('C', 'G', 'T', 'OG', 'OT', 'OL', 'LS')
 THROW_SPEED = 14.0           # yd/s, faster than anyone runs
 
@@ -190,6 +191,18 @@ def _listed_personnel(positions):
     return code + (f" ({found.count('OL')} OL)" if found.count('OL') > 5 else '')
 
 
+def _qb_hold(play, snap, los, direction, qb, offense):
+    """Frames after the snap until the QB gives up the ball or crosses the line."""
+    after, ball = play.xy[snap:], play.ball[snap:]
+    others = [i for i in offense if i != qb]
+    own = np.linalg.norm(after[:, qb] - ball, axis=1)
+    gaps = np.linalg.norm(after[:, others] - ball[:, None], axis=2)
+    nearest = np.where(np.isfinite(gaps), gaps, np.inf).min(axis=1)
+    lost = (own > nearest) | ((after[:, qb, 0] - los) * direction > 0)
+    lost[:int(0.6 * play.hz)] = False          # the ball is still on its way back
+    return int(np.argmax(lost)) if lost.any() else len(after) - 1
+
+
 def _after_snap(play, vel, snap, los, direction, roles, offense, defense):
     hz, xy = play.hz, play.xy
     qb = next(i for i, r in roles.items() if r == 'QB')
@@ -207,7 +220,14 @@ def _after_snap(play, vel, snap, los, direction, roles, offense, defense):
         elif np.isfinite(ball_speed).any():
             kind = 'run or no throw'
 
-    until = throw if throw is not None else min(len(after) - 1, int(2.5 * hz))
+    ended = throw
+    if throw is None and play.sack is not None and play.sack > snap:
+        kind, ended = 'sack', play.sack - snap
+    elif kind == 'run or no throw':
+        hold = _qb_hold(play, snap, los, direction, qb, offense)
+        if hold >= DROPBACK_HOLD * hz:
+            kind, ended = 'sack or scramble', hold
+    until = ended if ended is not None else min(len(after) - 1, int(2.5 * hz))
     result = {'type': kind, 'throw_time_s': None if throw is None else round(throw / hz, 1),
               'throw_source': source}
 
