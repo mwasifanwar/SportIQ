@@ -271,6 +271,29 @@ curl -X POST http://localhost:8000/analyze/tactical \
 # Performance history and trends
 curl -X GET "http://localhost:8000/performance/report?athlete_id=player_09&period=last_30_days"</code></pre>
 
+<h2>American Football Without Cameras</h2>
+
+<p>Reads formations, fronts, rushers, separation and player speed from player positions. No camera, torch or OpenCV needed.</p>
+
+<pre><code>
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements-tracking.txt
+
+.venv/bin/python main.py --mode football                          # simulated demo plays
+.venv/bin/python main.py --mode football --tracking plays.csv --players players.csv --output results/plays.json
+.venv/bin/python main.py --mode football --lidar scan.npz
+
+curl -F "tracking=@plays.csv" http://localhost:8000/analyze/football
+</code></pre>
+
+<p><strong>Tag CSV</strong> (RFID/UWB/GPS): columns <code>play_id, frame, player_id, team, x, y</code>. Positions are field coordinates, x 0-120 including end zones and y 0-53.3, in yards (or <code>--units metres</code>). Raw GPS latitude/longitude must be converted first. NFL-style names such as <code>nflId</code>, <code>frameId</code> and <code>club</code> also work. Rows with team <code>football</code> are the ball; include them if you can. Use <code>--hz</code> if the rate is not 10.</p>
+
+<p><strong>Player list</strong> (optional): <code>player_id, position, name</code>, or the NFL's <code>players.csv</code>. Used for personnel groupings and names in reports.</p>
+
+<p><strong>LiDAR NPZ</strong>: <code>points</code> (rows of frame, x, y, z in yards, merged from all sensors and aligned to the field) and <code>hz</code>. One play per file, starting with both teams set, officials removed.</p>
+
+<p>Checked against one real NFL game (2017 Chiefs at Patriots, from <a href="https://github.com/nfl-football-ops/Big-Data-Bowl">nfl-football-ops/Big-Data-Bowl</a>); LiDAR has only been checked on simulated scans. Without <code>--players</code>, personnel is judged from where players line up and is unreliable. Thresholds are at the top of <code>tracking/football.py</code>.</p>
+
 <h2>Configuration / Parameters</h2>
 
 <p><strong>Model Architecture Configuration (config/model_config.yaml):</strong></p>

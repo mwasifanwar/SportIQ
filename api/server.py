@@ -1,16 +1,11 @@
 from flask import Flask, request, jsonify, send_file
 import numpy as np
-import cv2
+import io
 import os
 import sys
 from datetime import datetime
 
 sys.path.append('..')
-from core.pose_estimator import PoseEstimator
-from core.motion_analyzer import MotionAnalyzer
-from core.performance_tracker import PerformanceTracker
-from core.tactical_analyzer import TacticalAnalyzer
-from utils.visualization import VisualizationEngine
 from utils.helpers import setup_logging
 
 app = Flask(__name__)
@@ -26,6 +21,13 @@ def initialize_services():
     global pose_estimator, motion_analyzer, performance_tracker, tactical_analyzer, visualization_engine
     
     try:
+        # Imported here so /analyze/football runs without torch or OpenCV
+        from core.pose_estimator import PoseEstimator
+        from core.motion_analyzer import MotionAnalyzer
+        from core.performance_tracker import PerformanceTracker
+        from core.tactical_analyzer import TacticalAnalyzer
+        from utils.visualization import VisualizationEngine
+        
         pose_estimator = PoseEstimator('./models/pose_model.pth')
         motion_analyzer = MotionAnalyzer()
         performance_tracker = PerformanceTracker()
@@ -104,6 +106,23 @@ def analyze_video():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/analyze/football', methods=['POST'])
+def analyze_football():
+    from tracking.football import analyze_plays
+    from tracking.play import add_roster, read_csv, read_roster
+    
+    if 'tracking' not in request.files:
+        return jsonify({'error': 'No tracking CSV provided'}), 400
+    try:
+        text = io.StringIO(request.files['tracking'].read().decode('utf-8-sig'), newline='')
+        plays = read_csv(text, float(request.form.get('hz', 10)), request.form.get('units', 'yards'))
+        if 'players' in request.files:
+            text = io.StringIO(request.files['players'].read().decode('utf-8-sig'), newline='')
+            add_roster(plays, read_roster(text))
+    except (ValueError, KeyError) as e:
+        return jsonify({'error': f'Could not read tracking data: {e}'}), 400
+    return jsonify({'plays': analyze_plays(plays, request.form.get('offense'))})
+
 @app.route('/analyze/tactical', methods=['POST'])
 def analyze_tactical():
     try:
@@ -144,6 +163,8 @@ def analyze_tactical():
 @app.route('/visualize/pose', methods=['POST'])
 def visualize_pose():
     try:
+        import cv2
+        
         if 'image' not in request.files:
             return jsonify({'error': 'No image file provided'}), 400
         

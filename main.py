@@ -1,16 +1,10 @@
 import argparse
-import torch
-import numpy as np
-import logging
+import json
 import os
+import sys
 
-from core.pose_estimator import PoseEstimator
-from core.motion_analyzer import MotionAnalyzer
-from core.performance_tracker import PerformanceTracker
-from core.tactical_analyzer import TacticalAnalyzer
 from utils.config import Config
 from utils.helpers import setup_logging, create_directories
-from training.trainers import PoseTrainer, ActionTrainer
 
 class SportIQ:
     def __init__(self, config_path='config/model_config.yaml'):
@@ -24,6 +18,12 @@ class SportIQ:
         self.tactical_analyzer = None
         
     def initialize_services(self):
+        # Imported here so tracking mode runs without torch or OpenCV
+        from core.pose_estimator import PoseEstimator
+        from core.motion_analyzer import MotionAnalyzer
+        from core.performance_tracker import PerformanceTracker
+        from core.tactical_analyzer import TacticalAnalyzer
+        
         self.logger.info("Initializing SportIQ services...")
         
         self.pose_estimator = PoseEstimator()
@@ -82,6 +82,7 @@ class SportIQ:
         self.logger.info("Training SportIQ models...")
         
         from models.pose_models import PoseNet
+        from training.trainers import PoseTrainer
         from data.dataloader import SportsDataLoader
         
         model = PoseNet()
@@ -124,16 +125,60 @@ class SportIQ:
         cap.release()
         cv2.destroyAllWindows()
 
+def run_football(args):
+    """Camera-free analysis from tag CSV, LiDAR scans, or simulated plays."""
+    from tracking import lidar, simulate
+    from tracking.football import analyze_plays, summarize
+    from tracking.play import add_roster, read_csv, read_roster
+
+    try:
+        if args.lidar:
+            plays = [lidar.track(*lidar.load_npz(args.lidar))]
+        elif args.tracking:
+            with open(args.tracking, newline='') as f:
+                plays = read_csv(f, args.hz, args.units)
+            if args.players:
+                with open(args.players, newline='') as f:
+                    add_roster(plays, read_roster(f))
+        else:
+            print('No --tracking or --lidar file given: using SIMULATED plays\n')
+            plays = simulate.demo_plays()
+    except (OSError, KeyError, ValueError) as e:
+        sys.exit(f'Could not read tracking data: {e}')
+
+    results = analyze_plays(plays, args.offense)
+    print('\n\n'.join(summarize(r) for r in results))
+    if args.output:
+        os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
+        with open(args.output, 'w') as f:
+            json.dump({'plays': results}, f, indent=2)
+        print(f'\nSaved {args.output}')
+    if all('error' in r for r in results):
+        sys.exit(1)
+
 def main():
     parser = argparse.ArgumentParser(description='SportIQ: Athletic Performance Analytics')
-    parser.add_argument('--mode', choices=['analyze', 'train', 'realtime', 'api'], 
+    parser.add_argument('--mode', choices=['analyze', 'train', 'realtime', 'api', 'football'], 
                        default='analyze', help='Operation mode')
     parser.add_argument('--video', type=str, help='Video file path for analysis')
     parser.add_argument('--camera', type=int, default=0, help='Camera ID for real-time analysis')
     parser.add_argument('--athlete', type=str, default='default', help='Athlete ID')
     parser.add_argument('--config', type=str, default='config/model_config.yaml', help='Config file path')
     
+    football = parser.add_argument_group('football (no cameras)')
+    football.add_argument('--tracking', help='CSV of player positions from RFID/UWB/GPS tags')
+    football.add_argument('--players', help='CSV of player ids with positions and names (with --tracking)')
+    football.add_argument('--lidar', help='NPZ of calibrated LiDAR points')
+    football.add_argument('--hz', type=float, default=10.0, help='Tag sample rate')
+    football.add_argument('--units', choices=['yards', 'metres'], default='yards')
+    football.add_argument('--offense', help='Offense team name, if it cannot be inferred')
+    football.add_argument('--output', help='Write full results to this JSON file')
+    
     args = parser.parse_args()
+    
+    if args.mode == 'football':
+        run_football(args)
+        return
     
     sportiq = SportIQ(args.config)
     
