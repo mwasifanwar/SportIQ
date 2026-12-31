@@ -195,18 +195,21 @@ def _after_snap(play, vel, snap, los, direction, roles, offense, defense):
     qb = next(i for i, r in roles.items() if r == 'QB')
     after = xy[snap:]
 
-    kind, throw = 'unknown', None
-    if play.ball is not None:
+    kind, throw, source = 'unknown', None, None
+    if play.throw is not None and play.throw > snap:
+        kind, throw, source = 'pass', play.throw - snap, 'event tag'
+    elif play.ball is not None:
         ball_speed = np.linalg.norm(velocity(play.ball, hz), axis=1)[snap:]
         start = int(0.8 * hz)                      # skip the snap itself
         fast = np.flatnonzero(ball_speed[start:] > THROW_SPEED)
         if len(fast):
-            kind, throw = 'pass', start + int(fast[0])
+            kind, throw, source = 'pass', start + int(fast[0]), 'ball speed'
         elif np.isfinite(ball_speed).any():
             kind = 'run or no throw'
 
     until = throw if throw is not None else min(len(after) - 1, int(2.5 * hz))
-    result = {'type': kind, 'throw_time_s': None if throw is None else round(throw / hz, 1)}
+    result = {'type': kind, 'throw_time_s': None if throw is None else round(throw / hz, 1),
+              'throw_source': source}
 
     if kind != 'run or no throw':
         gaps = np.linalg.norm(after[:until + 1, defense] - after[:until + 1, [qb]], axis=2)

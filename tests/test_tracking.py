@@ -147,3 +147,16 @@ def test_listed_linemen_decide_the_offense():
     p.ball = p.ball * 0 + p.xy[:, [p.ids.index('DL1')]][:, 0]    # misleading ball track
     p.positions = {i: 'G' for i in p.ids if i.startswith('OL')}
     assert analyze_play(p)['offense'] == 'OFF'
+
+
+def test_tagged_shovel_pass_is_a_pass():
+    head = 'playId,nflId,frameId,club,x,y,event\n'
+    rows = ['7,42,%d,KC,30,20,%s\n' % (f, e) for f, e in
+            [(1, 'NA'), (2, 'ball_snap'), (3, 'NA'), (4, 'pass_shovel'), (5, 'pass_arrived')]]
+    assert read_csv(io.StringIO(head + ''.join(rows)))[0].throw == 3
+
+    p = simulate_play()
+    p.ball, p.snap, p.throw = None, p.truth['snap'], p.truth['snap'] + 17
+    after = analyze_play(p)['after_snap']
+    assert (after['type'], after['throw_time_s'], after['throw_source']) == ('pass', 1.7, 'event tag')
+    assert after['rushers'] == p.truth['rushers']

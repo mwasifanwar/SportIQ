@@ -22,6 +22,7 @@ ALIASES = {
     'game': ('gameId', 'game_id'),
     'event': ('event',),
 }
+THROW_EVENTS = {'pass_forward', 'pass_shovel'}
 BALL_NAMES = {'ball', 'football'}
 
 
@@ -34,6 +35,7 @@ class Play:
     xy: np.ndarray                       # (frames, players, 2)
     ball: Optional[np.ndarray] = None    # (frames, 2)
     snap: Optional[int] = None           # frame index, detected when missing
+    throw: Optional[int] = None          # frame index, when the data tags it
     names: Dict[str, str] = field(default_factory=dict)      # player id -> name
     positions: Dict[str, str] = field(default_factory=dict)  # player id -> listed position
     truth: Dict = field(default_factory=dict)  # simulator only
@@ -126,13 +128,15 @@ def _build(key, rows, hz):
     count = max(r[0] for r in rows) - first + 1
     if count > 60 * 60 * hz:
         raise ValueError(f'play {key} spans over an hour; split the recording into plays')
-    tracks, teams, snap = {}, {}, None
+    tracks, teams, snap, throw = {}, {}, None, None
     ball = np.full((count, 2), np.nan)
     has_ball = False
     for frame, player, team, x, y, event in rows:
         i = frame - first
         if event == 'ball_snap':
             snap = i
+        elif event in THROW_EVENTS:
+            throw = i if throw is None else min(throw, i)
         if team.lower() in BALL_NAMES or player.lower() in BALL_NAMES:
             ball[i], has_ball = (x, y), True
             continue
@@ -146,7 +150,7 @@ def _build(key, rows, hz):
     ids = list(tracks)
     return Play(key, hz, ids, [teams[i] for i in ids],
                 np.stack([fill_gaps(tracks[i], gap) for i in ids], axis=1),
-                fill_gaps(ball, gap) if has_ball else None, snap)
+                fill_gaps(ball, gap) if has_ball else None, snap, throw)
 
 
 def write_csv(plays, stream):
